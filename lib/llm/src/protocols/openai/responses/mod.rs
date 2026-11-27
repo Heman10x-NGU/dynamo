@@ -16,6 +16,7 @@ use template_tools::*;
 pub use tool_names::ToolNameMap;
 
 use std::collections::{HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use dynamo_protocols::types::responses::{
     AssistantRole, FunctionCallOutput, FunctionToolCall, IncludeEnum, IncompleteDetails,
@@ -1990,7 +1991,13 @@ pub fn chat_completion_to_response(
         id: response_id,
         object: "response".to_string(),
         created_at,
-        completed_at: incomplete_reason.is_none().then_some(created_at),
+        // `created_at` is when the request started; the response completes now.
+        completed_at: incomplete_reason.is_none().then(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+        }),
         model: if chat_resp.model == "unknown" {
             params.model.clone().unwrap_or(chat_resp.model)
         } else {
@@ -5091,6 +5098,27 @@ mod tests {
             panic!("expected message output");
         };
         assert_eq!(message.status, OutputStatus::Incomplete);
+    }
+
+    #[test]
+    fn test_completed_response_reports_completion_time() {
+        let mut chat_resp = make_chat_resp_with_text("done");
+        chat_resp.inner.created = 1_000_000_000;
+        let before = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        let resp =
+            chat_completion_to_response(chat_resp, &ResponseParams::default(), None).unwrap();
+
+        assert_eq!(resp.inner.status, Status::Completed);
+        assert_eq!(resp.inner.created_at, 1_000_000_000);
+        assert!(
+            resp.inner.completed_at.is_some_and(|at| at >= before),
+            "completed_at {:?} is earlier than the time the response was built ({before})",
+            resp.inner.completed_at
+        );
     }
 
     #[test]
