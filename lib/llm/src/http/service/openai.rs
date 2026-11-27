@@ -1431,10 +1431,25 @@ async fn completions(
     check_ready(&state)?;
 
     // Validate stream_options is only used when streaming (NVBug 5662680)
-    validate_completion_stream_options(&request)?;
-
-    let max_logprobs = request_max_logprobs(&state, &request.inner.model, request.inner.logprobs);
-    validate_completion_fields_generic(&request, max_logprobs)?;
+    if let Err(err_response) = validate_completion_stream_options(&request).and_then(|()| {
+        let max_logprobs =
+            request_max_logprobs(&state, &request.inner.model, request.inner.logprobs);
+        validate_completion_fields_generic(&request, max_logprobs)
+    }) {
+        // The request guard is created later, in completions_single or
+        // completions_batch, so count this rejection here, as chat does.
+        let canonical_model = state.manager().resolve_canonical_name(&request.inner.model);
+        state
+            .metrics_clone()
+            .create_inflight_guard(
+                state.manager().metric_model_for(&canonical_model),
+                Endpoint::Completions,
+                request.inner.stream.unwrap_or(false),
+                request.id(),
+            )
+            .mark_error(extract_error_type_from_response(&err_response));
+        return Err(err_response);
+    }
 
     // Detect batch prompts
     let batch_size = get_prompt_batch_size(&request.inner.prompt);

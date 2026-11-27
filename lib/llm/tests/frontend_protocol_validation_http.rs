@@ -1421,6 +1421,16 @@ async fn completion_endpoints_reject_invalid_logit_bias_keys() {
             }
         }
 
+        for endpoint in [Endpoint::ChatCompletions, Endpoint::Completions] {
+            for request_type in [RequestType::Unary, RequestType::Stream] {
+                assert_error_metrics(
+                    &svc,
+                    &endpoint,
+                    &request_type,
+                    &[(ErrorType::Validation, 1), (ErrorType::Internal, 0)],
+                );
+            }
+        }
         assert!(svc.engine.take_requests().await.is_empty());
         svc.shutdown().await;
     })
